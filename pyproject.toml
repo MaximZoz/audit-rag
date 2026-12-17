@@ -1,0 +1,20 @@
+[project]
+name = "audit-rag"
+version = "0.1.0"
+description = "Локальный контур вопросов по документам аудита"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+]
+
+[project.scripts]
+audit-rag = "audit_rag.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

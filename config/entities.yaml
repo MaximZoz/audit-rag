@@ -1,0 +1,35 @@
+# Типы сущностей первой версии.
+# Новый тип добавляется строкой здесь и проверкой на эталонных вопросах.
+# Упоминание риска — факт из текста. Оценка риска остаётся за аудитором.
+
+entities:
+  - id: document_type
+    title: Тип документа
+  - id: department
+    title: Подразделение
+  - id: counterparty
+    title: Контрагент
+  - id: inn
+    title: ИНН
+  - id: contract_number
+    title: Номер договора
+  - id: document_date
+    title: Дата документа
+  - id: period
+    title: Период
+  - id: amount
+    title: Сумма
+  - id: currency
+    title: Валюта
+  - id: vat
+    title: НДС
+  - id: account
+    title: Счёт
+  - id: payment
+    title: Платёж
+  - id: clause
+    title: Пункт документа
+  - id: party_role
+    title: Роль стороны
+  - id: risk_mention
+    title: Упоминание риска в тексте
