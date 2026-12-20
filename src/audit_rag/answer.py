@@ -18,7 +18,13 @@ from audit_rag.intent import QuestionIntent
 from audit_rag.search import SearchBag, asked_scope_chunks
 from audit_rag.settings import INCOMPLETE_LIST_MARK, SUMMARY_MIN_LIMIT, TOKEN_BUDGET
 from audit_rag.store import DocumentStore, StoredChunk, StoredDocument
-from audit_rag.textutil import is_invoice_file, is_lease_file, text_mentions_counterparty
+from audit_rag.textutil import (
+    is_invoice_file,
+    is_lease_file,
+    mentions_contract_number,
+    mentions_invoice_number,
+    text_mentions_counterparty,
+)
 from audit_rag.tokens import count_tokens, fit_text
 
 
@@ -52,6 +58,8 @@ def compose_answer(
             "file_name": chunk.file_name,
             "page": chunk.page,
             "chunk_id": chunk.chunk_id,
+            "document_id": chunk.document_id,
+            "excerpt": (chunk.content or "")[:500],
         }
         for chunk in bag.chunks[:12]
     ]
@@ -79,8 +87,7 @@ def _scope_docs(intent: QuestionIntent, docs: list[StoredDocument]) -> list[Stor
             continue
         if (
             intent.contract_number
-            and intent.contract_number not in blob
-            and intent.contract_number not in doc.file_name
+            and not mentions_contract_number(blob, intent.contract_number)
             and not intent.counterparty
         ):
             continue
@@ -119,14 +126,11 @@ def _answer_invoice(
         doc
         for doc in docs
         if is_invoice_file(doc.file_name)
-        or (intent.invoice_number and intent.invoice_number in doc.body)
+        and (
+            not intent.invoice_number
+            or mentions_invoice_number(doc.file_name, doc.body, intent.invoice_number)
+        )
     ]
-    if intent.invoice_number:
-        invoice_docs = [
-            doc
-            for doc in invoice_docs
-            if intent.invoice_number in doc.file_name or intent.invoice_number in doc.body
-        ] or invoice_docs
     invoice_sum = None
     invoice_name = None
     for doc in invoice_docs:
@@ -136,9 +140,13 @@ def _answer_invoice(
             break
     limit = None
     limit_name = None
-    for doc in _scope_docs(intent, docs):
-        if is_invoice_file(doc.file_name):
-            continue
+    scoped = [
+        doc
+        for doc in _scope_docs(intent, docs)
+        if not is_invoice_file(doc.file_name) and not is_amendment_document(doc)
+    ]
+    scoped.sort(key=lambda doc: (0 if "dogovor" in doc.file_name.lower() and doc.file_name.lower().endswith("-dogovor.md") else 1, doc.file_name))
+    for doc in scoped:
         item = document_signed_limit(doc)
         if item:
             limit = item.amount
@@ -162,6 +170,7 @@ def _answer_kedr(
     intent: QuestionIntent, bag: SearchBag, docs: list[StoredDocument]
 ) -> str:
     scoped = _scope_docs(intent, docs)
+    scoped.sort(key=lambda doc: (0 if "kedr" in doc.file_name.lower() else 1, doc.file_name))
     new_amount = None
     old_amount = None
     new_file = None
@@ -169,12 +178,12 @@ def _answer_kedr(
     for doc in scoped:
         if is_amendment_document(doc):
             amount = amendment_limit(doc.body)
-            if amount:
+            if amount and new_amount is None:
                 new_amount = amount
                 new_file = doc.file_name
         else:
             item = document_signed_limit(doc)
-            if item:
+            if item and old_amount is None:
                 old_amount = item.amount
                 old_file = doc.file_name
     if new_amount is None:

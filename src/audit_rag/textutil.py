@@ -87,10 +87,40 @@ def is_supply_contract_file(path_or_name: str) -> bool:
     return "dogovor" in lowered or "договор" in lowered
 
 
+def _alias_in_text(alias: str, text: str) -> bool:
+    return re.search(
+        rf"(?<![0-9A-Za-zА-Яа-яЁё]){re.escape(alias)}(?![0-9A-Za-zА-Яа-яЁё])",
+        text,
+        flags=re.IGNORECASE,
+    ) is not None
+
+
+def mentions_contract_number(text: str, number: str | None) -> bool:
+    if not number:
+        return False
+    escaped = re.escape(number)
+    patterns = (
+        rf"dogovor-{escaped}(?:-|\.|$)",
+        rf"договор(?:\s+поставки)?\s*№\s*{escaped}(?!\d)",
+        rf"договор[ауе]?\s+{escaped}(?!\d)",
+    )
+    return any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in patterns)
+
+
+def mentions_invoice_number(file_name: str, body: str, number: str | None) -> bool:
+    if not number:
+        return False
+    escaped = re.escape(number)
+    if re.search(rf"schet-{escaped}(?:-|\.|$)", file_name, flags=re.IGNORECASE):
+        return True
+    blob = f"{file_name} {body}"
+    return re.search(rf"сч[её]т\s*№?\s*{escaped}(?!\d)", blob, flags=re.IGNORECASE) is not None
+
+
 def counterparty_from_question(question: str) -> str | None:
     lowered = question.lower()
     for canonical, aliases in COUNTERPARTY_ALIASES.items():
-        if any(alias in lowered for alias in aliases):
+        if any(_alias_in_text(alias, lowered) for alias in aliases):
             return canonical
     return None
 
@@ -118,10 +148,11 @@ def invoice_number_from_question(question: str) -> str | None:
 def text_mentions_counterparty(text: str, counterparty: str | None) -> bool:
     if not counterparty:
         return False
-    lowered = text.lower()
     aliases = COUNTERPARTY_ALIASES.get(counterparty, (counterparty,))
     slug = FILE_SLUGS.get(counterparty, "")
-    return any(alias in lowered for alias in aliases) or (slug and slug in lowered)
+    if any(_alias_in_text(alias, text) for alias in aliases):
+        return True
+    return bool(slug and slug in text.lower())
 
 
 def chunk_belongs_to_scope(
@@ -133,9 +164,8 @@ def chunk_belongs_to_scope(
     blob = f"{file_name} {content}"
     if counterparty and not text_mentions_counterparty(blob, counterparty):
         return False
-    if contract_number:
-        if contract_number not in blob and contract_number not in file_name:
-            # У Кедра, Восхода и Полюса номер в вопросе может отсутствовать.
-            if not counterparty:
-                return False
+    if contract_number and not mentions_contract_number(blob, contract_number):
+        # У Кедра, Восхода и Полюса номер в вопросе может отсутствовать.
+        if not counterparty:
+            return False
     return True
