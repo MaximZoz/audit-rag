@@ -1,13 +1,76 @@
-"""Точка входа. Поиск и ответ подключаются следующими шагами."""
+"""Приём вопросов и проверка живости контура."""
 
-from fastapi import FastAPI
+from __future__ import annotations
 
-app = FastAPI(title="audit-rag", version="0.1.0")
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from audit_rag.embeddings import build_embedder
+from audit_rag.ingest import ingest_directory
+from audit_rag.pipeline import ask
+from audit_rag.store import MemoryStore, PostgresStore
+
+app = FastAPI(title="audit-rag", version="0.2.0")
+
+_EMBEDDER = None
+_STORE = None
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1)
+    subject: str = Field(min_length=1)
+
+
+class IngestRequest(BaseModel):
+    path: str
+    subject: str = "irina"
+
+
+def get_embedder():
+    global _EMBEDDER
+    if _EMBEDDER is None:
+        _EMBEDDER = build_embedder()
+    return _EMBEDDER
+
+
+def get_store():
+    global _STORE
+    if _STORE is None:
+        dsn = os.environ.get("DATABASE_URL", "").strip()
+        if dsn:
+            _STORE = PostgresStore(
+                dsn,
+                get_embedder(),
+                qdrant_url=os.environ.get("QDRANT_URL", "").strip() or None,
+            )
+        else:
+            _STORE = MemoryStore()
+    return _STORE
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/ask")
+def ask_question(payload: AskRequest) -> dict:
+    return ask(get_store(), get_embedder(), payload.question, payload.subject)
+
+
+@app.post("/ingest")
+def ingest(payload: IngestRequest) -> dict:
+    root = Path(payload.path)
+    if not root.exists():
+        raise HTTPException(status_code=400, detail="каталог не найден")
+    stats = ingest_directory(get_store(), root, payload.subject)
+    store = get_store()
+    if isinstance(store, MemoryStore):
+        store.index_vectors(get_embedder())
+    return stats
 
 
 def main() -> None:

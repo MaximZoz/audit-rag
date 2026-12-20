@@ -7,10 +7,18 @@ requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
   "uvicorn>=0.32",
+  "psycopg[binary]>=3.2",
+  "qdrant-client>=1.12",
+  "httpx>=0.27",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
 
 [project.scripts]
 audit-rag = "audit_rag.main:main"
+audit-rag-ingest = "audit_rag.cli:ingest_main"
+audit-rag-ask = "audit_rag.cli:ask_main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -18,3 +26,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
