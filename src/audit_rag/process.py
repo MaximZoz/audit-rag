@@ -25,6 +25,8 @@ def process_document(
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
             _ensure_source_columns(cur)
+        conn.commit()
+        with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT id, file_name, body, source_bytes, COALESCE(department, '') AS department
@@ -33,15 +35,18 @@ def process_document(
                 (document_id,),
             )
             row = cur.fetchone()
-            if row is None:
-                return {"status": "missing", "chunks": 0}
-            extracted = extract_document(
-                row["file_name"] or "",
-                bytes(row["source_bytes"]) if row.get("source_bytes") else None,
-                row["body"] or "",
-            )
-            body = extracted.text.strip()
-            quality = parse_quality(body, extracted.mode)
+        conn.commit()
+    if row is None:
+        return {"status": "missing", "chunks": 0}
+    extracted = extract_document(
+        row["file_name"] or "",
+        bytes(row["source_bytes"]) if row.get("source_bytes") else None,
+        row["body"] or "",
+    )
+    body = extracted.text.strip()
+    quality = parse_quality(body, extracted.mode)
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
             if not readable(body):
                 cur.execute(
                     """

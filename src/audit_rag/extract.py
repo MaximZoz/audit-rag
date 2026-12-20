@@ -14,6 +14,8 @@ MIN_PRINTABLE = 24
 PAGE_MARK = re.compile(r"<!--.*?-->", re.DOTALL)
 WORD_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"}
+DOCLING_SUFFIXES = {".pdf", ".docx"} | IMAGE_SUFFIXES
+_DOCLING = None
 TESSERACT_CANDIDATES = (
     os.environ.get("TESSERACT_CMD", "").strip(),
     r"C:\Program Files\Tesseract-OCR\tesseract.exe",
@@ -37,6 +39,10 @@ def extract_document(file_name: str, raw: bytes | None, body: str = "") -> Extra
     if suffix in {".txt", ".md"}:
         text = payload.decode("utf-8", errors="replace").strip()
         return ExtractedText(text, "native")
+    if suffix in DOCLING_SUFFIXES and payload:
+        parsed = _docling_text(file_name, payload)
+        if parsed is not None:
+            return ExtractedText(parsed, _parse_mode(suffix, payload))
     if suffix == ".docx":
         return ExtractedText(_docx_text(payload), "native")
     if suffix == ".pdf":
@@ -78,6 +84,62 @@ def _plain(text: str) -> str:
 
 def _enough(text: str) -> bool:
     return sum(1 for char in _plain(text) if char.isalnum()) >= MIN_PRINTABLE
+
+
+def _parse_mode(suffix: str, raw: bytes) -> str:
+    if suffix == ".docx":
+        return "native"
+    if suffix in IMAGE_SUFFIXES:
+        return "ocr"
+    if suffix == ".pdf" and _enough(_pdf_text_layer(raw)):
+        return "text_layer"
+    return "ocr"
+
+
+def _docling_text(file_name: str, raw: bytes) -> str | None:
+    converter = _docling_converter()
+    if converter is None:
+        return None
+    try:
+        from docling.datamodel.base_models import DocumentStream
+
+        stream = DocumentStream(name=Path(file_name).name, stream=BytesIO(raw))
+        result = converter.convert(stream)
+        return (result.document.export_to_markdown() or "").strip()
+    except Exception:
+        return None
+
+
+def _docling_converter():
+    global _DOCLING
+    if _DOCLING is False:
+        return None
+    if _DOCLING is not None:
+        return _DOCLING
+    try:
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions
+        from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
+    except ImportError:
+        _DOCLING = False
+        return None
+    pipeline = PdfPipelineOptions()
+    pipeline.do_ocr = True
+    tessdata = _tessdata_dir(_tesseract_cmd())
+    if tessdata:
+        os.environ["TESSDATA_PREFIX"] = tessdata
+    pipeline.ocr_options = TesseractCliOcrOptions(
+        lang=["rus", "eng"],
+        tesseract_cmd=_tesseract_cmd() or "tesseract",
+        path=tessdata or None,
+    )
+    _DOCLING = DocumentConverter(
+        format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline),
+            InputFormat.IMAGE: ImageFormatOption(pipeline_options=pipeline),
+        }
+    )
+    return _DOCLING
 
 
 def _pdf_text_layer(raw: bytes) -> str:
