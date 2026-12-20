@@ -80,11 +80,29 @@ def is_lease_file(path_or_name: str) -> bool:
     return "arenda" in lowered or "аренда" in lowered
 
 
+def is_spec_file(path_or_name: str) -> bool:
+    lowered = path_or_name.lower()
+    return "specifikaciya" in lowered or "спецификац" in lowered
+
+
 def is_supply_contract_file(path_or_name: str) -> bool:
     lowered = path_or_name.lower()
-    if is_invoice_file(lowered) or is_card_file(lowered) or is_lease_file(lowered):
+    if (
+        is_invoice_file(lowered)
+        or is_card_file(lowered)
+        or is_lease_file(lowered)
+        or is_spec_file(lowered)
+    ):
         return False
     return "dogovor" in lowered or "договор" in lowered
+
+
+def contract_number_from_name(path_or_name: str) -> str | None:
+    match = re.search(r"dogovor-(\d+)-", path_or_name.lower())
+    if match:
+        return match.group(1)
+    match = re.search(r"договор[ауе]?\s*№?\s*(\d+)", path_or_name.lower())
+    return match.group(1) if match else None
 
 
 def _alias_in_text(alias: str, text: str) -> bool:

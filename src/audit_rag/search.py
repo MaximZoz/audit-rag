@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from audit_rag.embeddings import Embedder
-from audit_rag.facts import document_signed_limit, signed_limits_from_chunks
+from audit_rag.facts import current_supply_limits, signed_limits_from_chunks
 from audit_rag.intent import QuestionIntent
 from audit_rag.settings import FIRST_PASS_LIMIT, MAX_SEARCH_PASSES, SECOND_PASS_LIMIT
 from audit_rag.store import DocumentStore, StoredChunk
@@ -96,7 +96,7 @@ def counterparty_document_present(intent: QuestionIntent, chunks: list[StoredChu
 
 def needs_second_pass(intent: QuestionIntent, chunks: list[StoredChunk]) -> bool:
     """Чужая фраза «подписанный предел» второй заход не отменяет."""
-    if intent.kind == "summary":
+    if intent.kind in {"summary", "invoice_summary"}:
         return True
     if intent.kind == "invoice_vs_limit":
         return not (
@@ -124,6 +124,8 @@ def needs_second_pass(intent: QuestionIntent, chunks: list[StoredChunk]) -> bool
 def second_pass_query(intent: QuestionIntent) -> str:
     if intent.kind == "summary":
         return SUMMARY_SECOND_QUERY
+    if intent.kind == "invoice_summary":
+        return "счёт сумма договор подписанный предел"
     parts: list[str] = []
     if intent.counterparty:
         parts.append(intent.counterparty)
@@ -156,25 +158,21 @@ def retrieve(
     bag.passes = 1
     bag.queries.append(intent.raw)
 
-    if bag.passes >= MAX_SEARCH_PASSES:
-        return bag
-    if not needs_second_pass(intent, bag.chunks):
-        return bag
-
-    exclude = bag.document_ids if intent.kind == "summary" else None
-    second = store.search(
-        second_pass_query(intent),
-        subject,
-        embedder,
-        SECOND_PASS_LIMIT,
-        exclude_document_ids=exclude,
-    )
-    bag.merge(second)
-    bag.passes = 2
-    bag.queries.append(second_pass_query(intent))
+    if bag.passes < MAX_SEARCH_PASSES and needs_second_pass(intent, bag.chunks):
+        exclude = bag.document_ids if intent.kind in {"summary", "invoice_summary"} else None
+        second = store.search(
+            second_pass_query(intent),
+            subject,
+            embedder,
+            SECOND_PASS_LIMIT,
+            exclude_document_ids=exclude,
+        )
+        bag.merge(second)
+        bag.passes = 2
+        bag.queries.append(second_pass_query(intent))
 
     # Для сводки добираем договоры поставки по уже известной фразе предела.
-    if intent.kind == "summary":
+    if intent.kind in {"summary", "invoice_summary"}:
         _ensure_summary_documents(store, subject, bag)
     elif intent.counterparty or intent.contract_number:
         _ensure_scope_documents(store, subject, intent, bag)
@@ -206,6 +204,7 @@ def _ensure_scope_documents(
             "signed_limit",
             "agreed_limit",
             "penalty",
+            "spec_limit",
         }:
             bag.merge(store.chunks_for_document(doc.document_id, subject))
             present.add(doc.document_id)
@@ -213,9 +212,10 @@ def _ensure_scope_documents(
 
 def _ensure_summary_documents(store: DocumentStore, subject: str, bag: SearchBag) -> None:
     present = bag.document_ids
-    for doc in store.documents_for(subject):
-        limit = document_signed_limit(doc)
-        if not limit:
+    docs = store.documents_for(subject)
+    wanted = {doc.document_id for doc, _amount, source in current_supply_limits(docs) for doc in (doc, source)}
+    for doc in docs:
+        if doc.document_id not in wanted and not is_invoice_file(doc.file_name):
             continue
         if doc.document_id in present:
             continue
