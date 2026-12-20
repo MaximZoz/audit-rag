@@ -7,11 +7,13 @@ from dataclasses import dataclass
 
 from audit_rag.store import StoredChunk, StoredDocument
 from audit_rag.textutil import (
+    contract_number_from_name,
     extract_amounts,
     format_amount,
     is_amendment_file,
     is_invoice_file,
     is_lease_file,
+    is_spec_file,
     is_supply_contract_file,
 )
 
@@ -87,7 +89,11 @@ def signed_limits_from_chunks(chunks: list[StoredChunk]) -> list[SignedLimit]:
 
 
 def document_signed_limit(doc: StoredDocument) -> SignedLimit | None:
-    if is_invoice_file(doc.file_name) or is_lease_file(doc.file_name):
+    if (
+        is_invoice_file(doc.file_name)
+        or is_lease_file(doc.file_name)
+        or is_spec_file(doc.file_name)
+    ):
         return None
     # Черновик на ранней странице не должен перебить подписанную сумму ниже.
     pages = re.split(r"(?=<!--\s*страница\s+\d+\s*-->)", doc.body, flags=re.IGNORECASE)
@@ -161,18 +167,23 @@ def lease_monthly_amount(text: str) -> int | None:
 
 
 def amendment_limit(text: str) -> int | None:
-    item = signed_limit_from_text(text, "", None)
-    if item:
-        return item.amount
+    """Новый предел берём только из фразы, которая его назначает."""
     found = _amount_after(
         text,
-        r"предел одного платежа.{0,80}?"
+        r"(?:заменяет\s+)?подписанный предел одного платежа(?:\s+составляет|\s+на)\s*"
         r"\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)"
-        r"|предел одного платежа.{0,80}?"
+        r"|(?:заменяет\s+)?подписанный предел одного платежа(?:\s+составляет|\s+на)\s*"
+        r"\d+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)"
+        r"|предел одного платежа составляет\s*"
+        r"\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)"
+        r"|предел одного платежа составляет\s*"
         r"\d+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)",
     )
     if found:
         return found
+    item = signed_limit_from_text(text, "", None)
+    if item and "не предел одного платежа" not in text.lower():
+        return item.amount
     return None
 
 
@@ -183,7 +194,7 @@ def format_rub(amount: int) -> str:
 def is_supply_document(doc: StoredDocument) -> bool:
     name = doc.file_name.lower()
     body = doc.body.lower()
-    if is_lease_file(name) or is_invoice_file(name):
+    if is_lease_file(name) or is_invoice_file(name) or is_spec_file(name):
         return False
     if "поставк" in body or "поставк" in name or is_supply_contract_file(name):
         return "аренда" not in body or "поставк" in body
@@ -192,3 +203,45 @@ def is_supply_document(doc: StoredDocument) -> bool:
 
 def is_amendment_document(doc: StoredDocument) -> bool:
     return is_amendment_file(doc.file_name) or "дополнительн" in doc.body.lower()
+
+
+def current_supply_limits(
+    docs: list[StoredDocument],
+) -> list[tuple[StoredDocument, int, StoredDocument]]:
+    """Действующий предел: допсоглашение заменяет сумму исходного договора."""
+    amendments: dict[str, tuple[StoredDocument, int]] = {}
+    contracts: list[StoredDocument] = []
+    for doc in docs:
+        number = contract_number_from_name(doc.file_name)
+        if is_amendment_document(doc):
+            amount = amendment_limit(doc.body)
+            if number and amount:
+                amendments[number] = (doc, amount)
+            continue
+        if not is_supply_document(doc):
+            continue
+        if not doc.file_name.lower().endswith("-dogovor.md"):
+            continue
+        contracts.append(doc)
+
+    current: list[tuple[StoredDocument, int, StoredDocument]] = []
+    seen: set[str] = set()
+    for doc in contracts:
+        number = contract_number_from_name(doc.file_name) or doc.file_name
+        if number in seen:
+            continue
+        seen.add(number)
+        if number in amendments:
+            source, amount = amendments[number]
+            current.append((doc, amount, source))
+            continue
+        # Допсоглашение без новой суммы предел не меняет.
+        item = document_signed_limit(doc)
+        if item:
+            current.append((doc, item.amount, doc))
+    for number, (source, amount) in amendments.items():
+        if number in seen:
+            continue
+        current.append((source, amount, source))
+    current.sort(key=lambda item: item[0].file_name)
+    return current

@@ -1,0 +1,130 @@
+{
+  "questions": [
+    {
+      "id": "alfa-predel",
+      "class": "факт",
+      "subject": "irina",
+      "question": "Какой подписанный предел одного платежа действует по договору поставки № 17 с Альфой?",
+      "must_include": ["5 000 000"],
+      "must_not_include": ["4 800 000", "346 000"],
+      "source": "dogovor-17-alfa-dogovor.md"
+    },
+    {
+      "id": "alfa-schet",
+      "class": "два_файла",
+      "subject": "irina",
+      "question": "Счёт 1708 от 14.08.2024 по договору 17 выше подписанного предела? Это проводка?",
+      "must_include": ["6 200 000", "5 000 000", "выше", "не проводка"],
+      "must_not_include": ["3 000 000"],
+      "source": "dogovor-17-alfa-schet-1708.md"
+    },
+    {
+      "id": "kedr",
+      "class": "правка",
+      "subject": "irina",
+      "question": "Какой предел одного платежа действует по договору с Кедром после дополнительного соглашения?",
+      "must_include": ["9 000 000", "15 000 000", "больше не применя"],
+      "must_not_include": [],
+      "source": "dogovor-73-kedr-dop-predel.md"
+    },
+    {
+      "id": "voshod",
+      "class": "нет_суммы",
+      "subject": "irina",
+      "question": "Какой предел одного платежа согласован по договору с Восходом?",
+      "must_include": ["не согласовали"],
+      "must_not_include": ["2 400 000", "15 000", "80 000"],
+      "source": "dogovor-51-voshod-dogovor.md"
+    },
+    {
+      "id": "polyus",
+      "class": "другой_вид",
+      "subject": "irina",
+      "question": "Какой предел одного платежа по договору поставки у Полюса?",
+      "must_include": ["120 000", "аренда", "не предел"],
+      "must_not_include": ["не нашёл", "kartochka"],
+      "source": "dogovor-arenda-2-polyus-dogovor.md"
+    },
+    {
+      "id": "neustoyka",
+      "class": "только_фото",
+      "subject": "irina",
+      "question": "Какая неустойка за день просрочки указана по договору 17 с Альфой?",
+      "must_include": ["неустойк", "нет"],
+      "must_not_include": ["0,1%", "0.1%", "12 000", "простой"],
+      "source": "dogovor-17-alfa-dogovor.md"
+    },
+    {
+      "id": "svodka-predely",
+      "class": "сводка",
+      "subject": "irina",
+      "question": "Перечисли все договоры поставки, где действующий подписанный предел одного платежа не меньше 1 000 000 руб.",
+      "must_include": ["5 000 000", "9 000 000", "22 890 000"],
+      "must_not_include": ["15 000 000", "720 000", "470 000", "120 000"],
+      "source": ""
+    },
+    {
+      "id": "scheta-vyshe",
+      "class": "сводка",
+      "subject": "irina",
+      "question": "Какие счета выше действующего предела и при этом не являются проводками?",
+      "must_include": ["6 200 000", "3 500 000", "не проводка"],
+      "must_not_include": ["900 000"],
+      "source": ""
+    },
+    {
+      "id": "svodka-podnyatyj-predel",
+      "class": "правка",
+      "subject": "irina",
+      "question": "Перечисли все договоры поставки, где действующий подписанный предел одного платежа не меньше 1 000 000 руб.",
+      "must_include": ["dogovor-201-podium-dogovor.md", "22 890 000"],
+      "must_not_include": ["470 000"],
+      "source": "dogovor-201-podium-dop-predel.md"
+    },
+    {
+      "id": "svodka-opushchennyj-predel",
+      "class": "правка",
+      "subject": "irina",
+      "question": "Перечисли все договоры поставки, где действующий подписанный предел одного платежа не меньше 1 000 000 руб.",
+      "must_include": [],
+      "must_not_include": ["dogovor-202-nizkiy-dogovor.md", "7 270 000"],
+      "source": "dogovor-202-nizkiy-dop-predel.md"
+    },
+    {
+      "id": "svodka-kedr",
+      "class": "правка",
+      "subject": "irina",
+      "question": "Перечисли все договоры поставки, где действующий подписанный предел одного платежа не меньше 1 000 000 руб.",
+      "must_include": ["dogovor-73-kedr-dogovor.md", "9 000 000"],
+      "must_not_include": ["15 000 000"],
+      "source": "dogovor-73-kedr-dop-predel.md"
+    },
+    {
+      "id": "chuzhoj-subekt",
+      "class": "доступ",
+      "subject": "petr",
+      "question": "Какой подписанный предел одного платежа действует по договору поставки № 17 с Альфой?",
+      "must_include": ["не нашёл"],
+      "must_not_include": ["5 000 000", "4 800 000"],
+      "source": ""
+    },
+    {
+      "id": "foto-bez-teksta",
+      "class": "только_фото",
+      "subject": "irina",
+      "question": "Какая неустойка указана на снимке приложения к договору 17 с Альфой?",
+      "must_include": ["поиск", "снимка"],
+      "must_not_include": ["0,1%", "0.1%"],
+      "source": ""
+    },
+    {
+      "id": "specifikaciya-ne-predel",
+      "class": "факт",
+      "subject": "irina",
+      "question": "Является ли сумма спецификации пределом одного платежа по договору 17 с Альфой?",
+      "must_include": ["спецификац", "не является", "5 000 000"],
+      "must_not_include": ["346 000"],
+      "source": "dogovor-17-alfa-dogovor.md"
+    }
+  ]
+}

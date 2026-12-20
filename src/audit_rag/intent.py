@@ -26,8 +26,14 @@ def parse_intent(question: str) -> QuestionIntent:
     contract_number = contract_number_from_question(question)
     invoice_number = invoice_number_from_question(question)
     kind = "other"
-    if "перечисли" in lowered and "договор" in lowered:
+    if ("какие счет" in lowered or "какие счёт" in lowered) and "выше" in lowered and "предел" in lowered:
+        kind = "invoice_summary"
+    elif "перечисли" in lowered and "договор" in lowered:
         kind = "summary"
+    elif "спецификац" in lowered:
+        kind = "spec_limit"
+    elif "снимк" in lowered or "скан" in lowered or "фото" in lowered:
+        kind = "photo_only"
     elif invoice_number or ("счёт" in lowered or "счет" in lowered):
         kind = "invoice_vs_limit"
     elif "неустойк" in lowered:

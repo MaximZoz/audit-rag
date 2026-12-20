@@ -5,11 +5,11 @@ from __future__ import annotations
 from audit_rag.facts import (
     amendment_limit,
     contract_has_delay_penalty,
+    current_supply_limits,
     document_signed_limit,
     format_rub,
     invoice_amount,
     is_amendment_document,
-    is_supply_document,
     lease_monthly_amount,
     mentions_no_limit,
     signed_limits_from_chunks,
@@ -19,6 +19,7 @@ from audit_rag.search import SearchBag, asked_scope_chunks
 from audit_rag.settings import INCOMPLETE_LIST_MARK, SUMMARY_MIN_LIMIT, TOKEN_BUDGET
 from audit_rag.store import DocumentStore, StoredChunk, StoredDocument
 from audit_rag.textutil import (
+    contract_number_from_name,
     is_invoice_file,
     is_lease_file,
     mentions_contract_number,
@@ -37,6 +38,12 @@ def compose_answer(
     docs = _docs_from_bag(store, subject, bag)
     if intent.kind == "summary":
         text, incomplete = _answer_summary(store, subject, bag, docs)
+    elif intent.kind == "invoice_summary":
+        text, incomplete = _answer_invoice_summary(store, subject)
+    elif intent.kind == "spec_limit":
+        text, incomplete = _answer_spec_limit(intent, docs), False
+    elif intent.kind == "photo_only":
+        text, incomplete = _answer_photo_only(), False
     elif intent.kind == "invoice_vs_limit":
         text, incomplete = _answer_invoice(intent, bag, docs), False
     elif intent.kind == "amendment_limit":
@@ -140,18 +147,12 @@ def _answer_invoice(
             break
     limit = None
     limit_name = None
-    scoped = [
-        doc
-        for doc in _scope_docs(intent, docs)
-        if not is_invoice_file(doc.file_name) and not is_amendment_document(doc)
-    ]
-    scoped.sort(key=lambda doc: (0 if "dogovor" in doc.file_name.lower() and doc.file_name.lower().endswith("-dogovor.md") else 1, doc.file_name))
-    for doc in scoped:
-        item = document_signed_limit(doc)
-        if item:
-            limit = item.amount
-            limit_name = item.file_name
-            break
+    scoped = _scope_docs(intent, docs)
+    current = current_supply_limits(scoped)
+    if current:
+        contract, amount, source = current[0]
+        limit = amount
+        limit_name = source.file_name if source.file_name != contract.file_name else contract.file_name
     if invoice_sum is None or limit is None:
         return (
             "Для сравнения нужны и счёт, и подписанный предел договора. "
@@ -272,46 +273,81 @@ def _answer_summary(
     bag: SearchBag,
     docs: list[StoredDocument],
 ) -> tuple[str, bool]:
-    matched = _matching_supply_limits(store.documents_for(subject))
-    retrieved_ids = {doc.document_id for doc in docs}
+    matched = [
+        item
+        for item in current_supply_limits(store.documents_for(subject))
+        if item[1] >= SUMMARY_MIN_LIMIT
+    ]
     lines = [
         "Договоры поставки с действующим подписанным пределом одного платежа не меньше 1 000 000 руб.:"
     ]
+    return _pack_list(lines, [_limit_line(contract, amount, source) for contract, amount, source in matched])
+
+
+def _answer_invoice_summary(store: DocumentStore, subject: str) -> tuple[str, bool]:
+    docs = store.documents_for(subject)
+    limits = {
+        contract_number_from_name(contract.file_name) or contract.file_name: amount
+        for contract, amount, _source in current_supply_limits(docs)
+    }
+    rows: list[str] = []
+    invoices = [doc for doc in docs if is_invoice_file(doc.file_name)]
+    invoices.sort(key=lambda doc: doc.file_name)
+    for doc in invoices:
+        amount = invoice_amount(doc.body)
+        number = contract_number_from_name(doc.file_name)
+        limit = limits.get(number) if number else None
+        if not amount or not limit or amount <= limit:
+            continue
+        rows.append(
+            f"- {doc.file_name}: {format_rub(amount)} выше действующего предела {format_rub(limit)} Это счёт, не проводка."
+        )
+    lines = ["Счета выше действующего предела, которые не являются проводками:"]
+    return _pack_list(lines, rows)
+
+
+def _answer_spec_limit(intent: QuestionIntent, docs: list[StoredDocument]) -> str:
+    scoped = _scope_docs(intent, docs)
+    current = current_supply_limits(scoped)
+    if current:
+        _contract, amount, source = current[0]
+        return (
+            "Сумма спецификации пределом одного платежа не является. "
+            f"Действует подписанный предел {format_rub(amount)} Источник: {source.file_name}."
+        )
+    return "Сумма спецификации пределом одного платежа не является."
+
+
+def _answer_photo_only() -> str:
+    return (
+        "Этого текста в поиске нет: фото и сканы в поиск не входят. "
+        "Сумму со снимка называть нельзя."
+    )
+
+
+def _limit_line(contract: StoredDocument, amount: int, source: StoredDocument) -> str:
+    line = f"- {contract.file_name}: {format_rub(amount)}"
+    if source.file_name != contract.file_name:
+        line += f" ({source.file_name})"
+    return line
+
+
+def _pack_list(header: list[str], rows: list[str]) -> tuple[str, bool]:
+    lines = list(header)
     omitted = False
-    for doc, amount in matched:
-        line = f"- {doc.file_name}: {format_rub(amount)}"
-        candidate = "\n".join(lines + [line])
+    for row in rows:
+        candidate = "\n".join(lines + [row])
         reserve = count_tokens("\n" + INCOMPLETE_LIST_MARK)
         if count_tokens(candidate) + reserve > TOKEN_BUDGET:
             omitted = True
             break
-        lines.append(line)
-        retrieved_ids.add(doc.document_id)
-    listed = len(lines) - 1
-    if listed < len(matched):
+        lines.append(row)
+    if len(lines) - len(header) < len(rows):
         omitted = True
     text = "\n".join(lines)
     if omitted:
         text = f"{text}\n{INCOMPLETE_LIST_MARK}"
     return text, omitted
-
-
-def _matching_supply_limits(
-    docs: list[StoredDocument],
-) -> list[tuple[StoredDocument, int]]:
-    matched: list[tuple[StoredDocument, int]] = []
-    for doc in docs:
-        if not is_supply_document(doc):
-            continue
-        if is_amendment_document(doc):
-            continue
-        item = document_signed_limit(doc)
-        if not item:
-            continue
-        if item.amount >= SUMMARY_MIN_LIMIT:
-            matched.append((doc, item.amount))
-    matched.sort(key=lambda pair: pair[0].file_name)
-    return matched
 
 
 def _answer_generic(bag: SearchBag) -> str:
