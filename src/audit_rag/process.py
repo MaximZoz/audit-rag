@@ -1,4 +1,4 @@
-"""Разбор уже принятого документа: пустой текст, нарезка, статус ready."""
+"""Разбор уже принятого документа: чтение файла, нарезка, статус ready."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 
 from audit_rag.chunking import chunk_text
 from audit_rag.embeddings import Embedder
+from audit_rag.extract import extract_document, parse_quality, readable
 from audit_rag.store import content_hash
 
 
@@ -17,15 +18,16 @@ def process_document(
     embedder: Embedder,
     dsn: str | None = None,
     qdrant_url: str | None = None,
-) -> dict[str, str | int]:
+) -> dict[str, str | int | float]:
     dsn = dsn or os.environ.get("DATABASE_URL", "").strip()
     if not dsn:
         raise RuntimeError("нет DATABASE_URL")
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
+            _ensure_source_columns(cur)
             cur.execute(
                 """
-                SELECT id, file_name, body, COALESCE(department, '') AS department
+                SELECT id, file_name, body, source_bytes, COALESCE(department, '') AS department
                 FROM documents WHERE id = %s
                 """,
                 (document_id,),
@@ -33,22 +35,29 @@ def process_document(
             row = cur.fetchone()
             if row is None:
                 return {"status": "missing", "chunks": 0}
-            body = (row["body"] or "").strip()
-            name = (row["file_name"] or "").lower()
-            if not body:
-                if name.endswith(".pdf") or name.endswith(".docx"):
-                    cur.execute(
-                        "UPDATE documents SET status = 'processing' WHERE id = %s",
-                        (document_id,),
-                    )
-                    conn.commit()
-                    return {"status": "processing", "chunks": 0}
+            extracted = extract_document(
+                row["file_name"] or "",
+                bytes(row["source_bytes"]) if row.get("source_bytes") else None,
+                row["body"] or "",
+            )
+            body = extracted.text.strip()
+            quality = parse_quality(body, extracted.mode)
+            if not readable(body):
                 cur.execute(
-                    "UPDATE documents SET status = 'unreadable' WHERE id = %s",
-                    (document_id,),
+                    """
+                    UPDATE documents
+                    SET status = 'unreadable', body = NULLIF(%s, ''), extraction_mode = %s, parse_quality = %s
+                    WHERE id = %s
+                    """,
+                    (body, extracted.mode, quality, document_id),
                 )
                 conn.commit()
-                return {"status": "unreadable", "chunks": 0}
+                return {
+                    "status": "unreadable",
+                    "chunks": 0,
+                    "extraction_mode": extracted.mode,
+                    "parse_quality": quality,
+                }
             pieces = chunk_text(body)
             cur.execute("DELETE FROM chunks WHERE document_id = %s", (document_id,))
             chunk_ids: list[int] = []
@@ -65,10 +74,10 @@ def process_document(
             cur.execute(
                 """
                 UPDATE documents
-                SET status = 'ready', content_hash = %s
+                SET status = 'ready', content_hash = %s, body = %s, extraction_mode = %s, parse_quality = %s
                 WHERE id = %s
                 """,
-                (content_hash(body), document_id),
+                (content_hash(body), body, extracted.mode, quality, document_id),
             )
         conn.commit()
     _upsert_vectors(
@@ -80,7 +89,18 @@ def process_document(
         pieces,
         chunk_ids,
     )
-    return {"status": "ready", "chunks": len(chunk_ids)}
+    return {
+        "status": "ready",
+        "chunks": len(chunk_ids),
+        "extraction_mode": extracted.mode,
+        "parse_quality": quality,
+    }
+
+
+def _ensure_source_columns(cur) -> None:
+    cur.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_bytes bytea")
+    cur.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS extraction_mode text")
+    cur.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS parse_quality double precision")
 
 
 def _upsert_vectors(qdrant_url, embedder, document_id, file_name, department, pieces, chunk_ids) -> None:
