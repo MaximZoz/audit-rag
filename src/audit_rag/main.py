@@ -98,14 +98,15 @@ def answer(payload: AnswerIn) -> dict:
 
 
 @app.post("/process")
-def process(payload: ProcessIn) -> dict[str, str | int]:
+def process(payload: ProcessIn) -> dict[str, str | int | float]:
     try:
-        return process_document(
+        result = process_document(
             payload.document_id,
             get_embedder(),
             dsn=os.environ.get("DATABASE_URL", "postgresql://audit:audit@127.0.0.1:54330/audit"),
             qdrant_url=os.environ.get("QDRANT_URL", "http://127.0.0.1:6333"),
         )
+        return result
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
