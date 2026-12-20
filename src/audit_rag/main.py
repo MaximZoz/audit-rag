@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from audit_rag.embeddings import build_embedder
 from audit_rag.ingest import ingest_directory
 from audit_rag.pipeline import ask
+from audit_rag.process import process_document
+from audit_rag.settings import TOKEN_BUDGET
 from audit_rag.store import MemoryStore, PostgresStore
 
 app = FastAPI(title="audit-rag", version="0.2.0")
@@ -22,6 +24,19 @@ _STORE = None
 class AskRequest(BaseModel):
     question: str = Field(min_length=1)
     subject: str = Field(min_length=1)
+
+
+class AnswerIn(BaseModel):
+    subject: str
+    question: str
+    backend: str = "openrouter"
+    base_url: str = ""
+
+
+class ProcessIn(BaseModel):
+    document_id: int
+    backend: str = "openrouter"
+    base_url: str = ""
 
 
 class IngestRequest(BaseModel):
@@ -39,15 +54,15 @@ def get_embedder():
 def get_store():
     global _STORE
     if _STORE is None:
-        dsn = os.environ.get("DATABASE_URL", "").strip()
-        if dsn:
-            _STORE = PostgresStore(
-                dsn,
-                get_embedder(),
-                qdrant_url=os.environ.get("QDRANT_URL", "").strip() or None,
-            )
-        else:
-            _STORE = MemoryStore()
+        dsn = os.environ.get(
+            "DATABASE_URL",
+            "postgresql://audit:audit@127.0.0.1:54330/audit",
+        ).strip()
+        _STORE = PostgresStore(
+            dsn,
+            get_embedder(),
+            qdrant_url=os.environ.get("QDRANT_URL", "http://127.0.0.1:6333").strip() or None,
+        )
     return _STORE
 
 
@@ -56,9 +71,43 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _answer_payload(question: str, subject: str, backend: str = "local") -> dict:
+    result = ask(get_store(), get_embedder(), question, subject)
+    return {
+        "answer": result["answer"],
+        "backend": backend or "local",
+        "rerank": "не вызывался",
+        "passes": result["passes"],
+        "tokens": result["tokens"],
+        "budget": TOKEN_BUDGET,
+        "truncated": bool(result.get("incomplete")),
+        "citations": result.get("citations") or [],
+    }
+
+
 @app.post("/ask")
 def ask_question(payload: AskRequest) -> dict:
     return ask(get_store(), get_embedder(), payload.question, payload.subject)
+
+
+@app.post("/answer")
+def answer(payload: AnswerIn) -> dict:
+    if not payload.subject.strip() or not payload.question.strip():
+        raise HTTPException(status_code=400, detail="нужны subject и question")
+    return _answer_payload(payload.question, payload.subject, payload.backend)
+
+
+@app.post("/process")
+def process(payload: ProcessIn) -> dict[str, str | int]:
+    try:
+        return process_document(
+            payload.document_id,
+            get_embedder(),
+            dsn=os.environ.get("DATABASE_URL", "postgresql://audit:audit@127.0.0.1:54330/audit"),
+            qdrant_url=os.environ.get("QDRANT_URL", "http://127.0.0.1:6333"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/ingest")

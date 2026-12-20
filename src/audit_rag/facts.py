@@ -56,7 +56,7 @@ def signed_limit_from_text(text: str, file_name: str, page: int | None) -> Signe
         idx = lowered.find(marker)
         if idx < 0:
             continue
-        piece = window(text, idx, 220)
+        piece = text[idx : idx + 220]
         if is_draft_context(piece) and "подписанный предел" not in piece.lower():
             continue
         amounts = extract_amounts(piece)
@@ -101,7 +101,22 @@ def document_signed_limit(doc: StoredDocument) -> SignedLimit | None:
     return signed_limit_from_text(doc.body, doc.file_name, None)
 
 
+def _amount_after(text: str, pattern: str) -> int | None:
+    match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+    if not match:
+        return None
+    amounts = extract_amounts(match.group(0))
+    return amounts[0] if amounts else None
+
+
 def invoice_amount(text: str) -> int | None:
+    found = _amount_after(
+        text,
+        r"(?:на сумму|сумма сч[её]та)\s*[:\s]*\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)"
+        r"|(?:на сумму|сумма сч[её]та)\s*[:\s]*\d+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)",
+    )
+    if found:
+        return found
     amounts = extract_amounts(text)
     return amounts[0] if amounts else None
 
@@ -132,16 +147,33 @@ def lease_monthly_amount(text: str) -> int | None:
     lowered = text.lower()
     if "аренда" not in lowered and "месяц" not in lowered:
         return None
+    found = _amount_after(
+        text,
+        r"(?:ежемесячная арендная плата|плата по договору аренды|арендная плата).{0,120}?"
+        r"\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)"
+        r"|(?:ежемесячная арендная плата|плата по договору аренды|арендная плата).{0,120}?"
+        r"\d+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)",
+    )
+    if found:
+        return found
     amounts = extract_amounts(text)
     return amounts[0] if amounts else None
 
 
 def amendment_limit(text: str) -> int | None:
-    lowered = text.lower()
-    if "предел" not in lowered:
-        return None
-    amounts = extract_amounts(text)
-    return amounts[0] if amounts else None
+    item = signed_limit_from_text(text, "", None)
+    if item:
+        return item.amount
+    found = _amount_after(
+        text,
+        r"предел одного платежа.{0,80}?"
+        r"\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)"
+        r"|предел одного платежа.{0,80}?"
+        r"\d+(?:[.,]\d+)?\s*(?:руб(?:лей|ля|\.)?|₽)",
+    )
+    if found:
+        return found
+    return None
 
 
 def format_rub(amount: int) -> str:

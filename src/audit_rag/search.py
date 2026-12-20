@@ -13,6 +13,7 @@ from audit_rag.textutil import (
     chunk_belongs_to_scope,
     is_amendment_file,
     is_invoice_file,
+    mentions_contract_number,
     text_mentions_counterparty,
 )
 
@@ -192,7 +193,7 @@ def _ensure_scope_documents(
         blob = f"{doc.file_name} {doc.body}"
         if intent.counterparty and not text_mentions_counterparty(blob, intent.counterparty):
             continue
-        if intent.contract_number and intent.contract_number not in blob and intent.contract_number not in doc.file_name:
+        if intent.contract_number and not mentions_contract_number(blob, intent.contract_number):
             if intent.counterparty:
                 pass
             else:
