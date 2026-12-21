@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from audit_rag.embeddings import build_embedder
 from audit_rag.ingest import ingest_directory
 from audit_rag.pipeline import ask
+from audit_rag.postings import PostingFileError, parse_postings
 from audit_rag.process import process_document
 from audit_rag.settings import TOKEN_BUDGET
 from audit_rag.store import MemoryStore, PostgresStore
@@ -42,6 +43,12 @@ class ProcessIn(BaseModel):
 class IngestRequest(BaseModel):
     path: str
     subject: str = "irina"
+
+
+class PostingIn(BaseModel):
+    subject: str = Field(min_length=1)
+    source_name: str = Field(min_length=1)
+    text: str = Field(min_length=1)
 
 
 def get_embedder():
@@ -109,6 +116,16 @@ def process(payload: ProcessIn) -> dict[str, str | int | float]:
         return result
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/postings")
+def load_postings(payload: PostingIn) -> dict[str, int | str]:
+    try:
+        rows = parse_postings(payload.text, payload.subject.strip(), payload.source_name.strip())
+    except PostingFileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    saved = get_store().replace_postings(payload.subject.strip(), payload.source_name.strip(), rows)
+    return {"saved": saved, "source_name": payload.source_name}
 
 
 @app.post("/ingest")
