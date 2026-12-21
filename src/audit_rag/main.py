@@ -13,6 +13,7 @@ from audit_rag.ingest import ingest_directory
 from audit_rag.pipeline import ask
 from audit_rag.postings import PostingFileError, parse_postings
 from audit_rag.process import process_document
+from audit_rag.relations import links_for_file
 from audit_rag.settings import TOKEN_BUDGET
 from audit_rag.store import MemoryStore, PostgresStore
 
@@ -76,6 +77,14 @@ def get_store():
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/relations")
+def relations(subject: str, file_name: str = "") -> dict:
+    if not subject.strip():
+        raise HTTPException(status_code=400, detail="нужен subject")
+    links = links_for_file(get_store().list_links(subject.strip()), file_name.strip())
+    return {"links": [link.as_dict() for link in links]}
 
 
 def _answer_payload(question: str, subject: str, backend: str = "local") -> dict:

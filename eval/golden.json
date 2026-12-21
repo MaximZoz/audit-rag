@@ -6,7 +6,7 @@
       "subject": "irina",
       "question": "Какой подписанный предел одного платежа действует по договору поставки № 17 с Альфой?",
       "must_include": ["5 000 000"],
-      "must_not_include": ["4 800 000", "346 000"],
+      "must_not_include": ["4 800 000", "346 000", "12 000"],
       "source": "dogovor-17-alfa-dogovor.md"
     },
     {
@@ -26,6 +26,24 @@
       "must_include": ["9 000 000", "15 000 000", "больше не применя"],
       "must_not_include": [],
       "source": "dogovor-73-kedr-dop-predel.md"
+    },
+    {
+      "id": "kedr-svyaz",
+      "class": "связь",
+      "subject": "irina",
+      "question": "Какой подписанный предел одного платежа действует по договору поставки с Кедром?",
+      "must_include": ["9 000 000", "dop-predel"],
+      "must_not_include": ["15 000 000"],
+      "source": "dogovor-73-kedr-dop-predel.md"
+    },
+    {
+      "id": "schet-1708-svyaz",
+      "class": "связь",
+      "subject": "irina",
+      "question": "Счёт 1708 выше подписанного предела?",
+      "must_include": ["6 200 000", "5 000 000", "выше", "dogovor-17-alfa-dogovor.md"],
+      "must_not_include": ["5 490 000", "3 000 000"],
+      "source": "dogovor-17-alfa-dogovor.md"
     },
     {
       "id": "voshod",

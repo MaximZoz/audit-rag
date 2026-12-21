@@ -45,7 +45,7 @@ def compose_answer(
     elif intent.kind == "photo_only":
         text, incomplete = _answer_photo_only(), False
     elif intent.kind == "invoice_vs_limit":
-        text, incomplete = _answer_invoice(intent, bag, docs), False
+        text, incomplete = _answer_invoice(intent, bag, docs, store, subject), False
     elif intent.kind == "amendment_limit":
         text, incomplete = _answer_kedr(intent, bag, docs), False
     elif intent.kind == "polyus_limit":
@@ -79,6 +79,23 @@ def compose_answer(
     }
 
 
+def _contract_for_invoice(store: DocumentStore, subject: str, invoice_name: str | None) -> str | None:
+    if not invoice_name:
+        return None
+    for link in store.list_links(subject):
+        if link.relation == "invoice_of" and link.from_id == invoice_name:
+            return link.to_id
+    return None
+
+
+def _family_docs(store: DocumentStore, subject: str, contract_name: str) -> list[StoredDocument]:
+    names = {contract_name}
+    for link in store.list_links(subject):
+        if link.relation == "amendment_of" and link.to_id == contract_name:
+            names.add(link.from_id)
+    return [doc for doc in store.documents_for(subject) if doc.file_name in names]
+
+
 def _docs_from_bag(
     store: DocumentStore, subject: str, bag: SearchBag
 ) -> list[StoredDocument]:
@@ -106,6 +123,13 @@ def _answer_signed_limit(
     intent: QuestionIntent, bag: SearchBag, docs: list[StoredDocument]
 ) -> str:
     scoped_docs = _scope_docs(intent, docs)
+    current = current_supply_limits(scoped_docs)
+    if current:
+        _contract, amount, source = current[0]
+        return (
+            f"По договору поставки действует подписанный предел одного платежа "
+            f"{format_rub(amount)} Источник: {source.file_name}."
+        )
     limits = []
     for doc in scoped_docs:
         item = document_signed_limit(doc)
@@ -127,7 +151,11 @@ def _answer_signed_limit(
 
 
 def _answer_invoice(
-    intent: QuestionIntent, bag: SearchBag, docs: list[StoredDocument]
+    intent: QuestionIntent,
+    bag: SearchBag,
+    docs: list[StoredDocument],
+    store: DocumentStore,
+    subject: str,
 ) -> str:
     invoice_docs = [
         doc
@@ -148,6 +176,9 @@ def _answer_invoice(
     limit = None
     limit_name = None
     scoped = _scope_docs(intent, docs)
+    linked_contract = _contract_for_invoice(store, subject, invoice_name)
+    if linked_contract:
+        scoped = _family_docs(store, subject, linked_contract)
     current = current_supply_limits(scoped)
     if current:
         contract, amount, source = current[0]

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from audit_rag.embeddings import Embedder
 from audit_rag.facts import current_supply_limits, signed_limits_from_chunks
 from audit_rag.intent import QuestionIntent
+from audit_rag.relations import linked_files
 from audit_rag.settings import FIRST_PASS_LIMIT, MAX_SEARCH_PASSES, SECOND_PASS_LIMIT
 from audit_rag.store import DocumentStore, StoredChunk
 from audit_rag.textutil import (
@@ -176,7 +177,22 @@ def retrieve(
         _ensure_summary_documents(store, subject, bag)
     elif intent.counterparty or intent.contract_number:
         _ensure_scope_documents(store, subject, intent, bag)
+    _ensure_linked_documents(store, subject, bag)
     return bag
+
+
+def _ensure_linked_documents(store: DocumentStore, subject: str, bag: SearchBag) -> None:
+    """Добирает договор, допсоглашение и счёт по связи, а не только по похожему тексту."""
+    found = {chunk.file_name for chunk in bag.chunks}
+    if not found:
+        return
+    wanted = linked_files(store.list_links(subject), found)
+    present = bag.document_ids
+    for doc in store.documents_for(subject):
+        if doc.file_name not in wanted or doc.document_id in present:
+            continue
+        bag.merge(store.chunks_for_document(doc.document_id, subject))
+        present.add(doc.document_id)
 
 
 def _ensure_scope_documents(
