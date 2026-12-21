@@ -33,3 +33,9 @@ entities:
     title: Роль стороны
   - id: risk_mention
     title: Упоминание риска в тексте
+  - id: subject
+    title: Предмет
+  - id: payment_limit
+    title: Предел платежа
+  - id: source_file
+    title: Файл-источник
