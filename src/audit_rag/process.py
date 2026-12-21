@@ -7,6 +7,7 @@ import os
 import psycopg
 from psycopg.rows import dict_row
 
+from audit_rag.cards import clear_card, replace_card
 from audit_rag.chunking import chunk_text
 from audit_rag.embeddings import Embedder
 from audit_rag.extract import extract_document, parse_quality, readable
@@ -56,6 +57,7 @@ def process_document(
                     """,
                     (body, extracted.mode, quality, document_id),
                 )
+                clear_card(cur, document_id)
                 conn.commit()
                 return {
                     "status": "unreadable",
@@ -84,6 +86,7 @@ def process_document(
                 """,
                 (content_hash(body), body, extracted.mode, quality, document_id),
             )
+            replace_card(cur, document_id, row["file_name"] or "", body)
         conn.commit()
     _upsert_vectors(
         qdrant_url or os.environ.get("QDRANT_URL", "").strip() or None,

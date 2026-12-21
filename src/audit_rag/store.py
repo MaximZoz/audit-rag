@@ -9,6 +9,7 @@ from typing import Iterable, Protocol
 
 import re
 
+from audit_rag.cards import replace_card
 from audit_rag.chunking import TextChunk, chunk_text
 from audit_rag.embeddings import Embedder, cosine
 from audit_rag.textutil import is_card_file
@@ -233,6 +234,12 @@ class PostgresStore:
                         """,
                         (row[0], subject),
                     )
+                    cur.execute(
+                        "SELECT 1 FROM entities WHERE document_id = %s LIMIT 1",
+                        (row[0],),
+                    )
+                    if cur.fetchone() is None:
+                        replace_card(cur, int(row[0]), file_name, body)
                     conn.commit()
                     return int(row[0])
                 if row:
@@ -275,6 +282,7 @@ class PostgresStore:
                         (doc_id, piece.position, piece.content),
                     )
                     chunk_ids.append(int(cur.fetchone()[0]))
+                replace_card(cur, doc_id, file_name, body)
             conn.commit()
         self._upsert_vectors(doc_id, file_name, department, pieces, chunk_ids)
         return doc_id
