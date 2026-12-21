@@ -12,6 +12,7 @@ QUESTIONS = {
     "alfa": "Какой подписанный предел одного платежа действует по договору поставки № 17 с Альфой?",
     "invoice": "Счёт 1708 от 14.08.2024 по договору 17 выше подписанного предела? Это проводка?",
     "kedr": "Какой предел одного платежа действует по договору с Кедром после дополнительного соглашения?",
+    "kedr_link": "Какой подписанный предел одного платежа действует по договору поставки с Кедром?",
     "voshod": "Какой предел одного платежа согласован по договору с Восходом?",
     "polyus": "Какой предел одного платежа по договору поставки у Полюса?",
     "penalty": "Какая неустойка за день просрочки указана по договору 17 с Альфой?",
@@ -38,6 +39,13 @@ def test_kedr_says_old_limit_no_longer_applies(store, embedder) -> None:
     assert "9 000 000" in answer
     assert "15 000 000" in answer
     assert "больше не применяются" in answer.lower() or "больше не применяется" in answer.lower()
+
+
+def test_kedr_current_limit_follows_amendment_link(store, embedder) -> None:
+    answer = ask(store, embedder, QUESTIONS["kedr_link"], "irina")["answer"]
+    assert "9 000 000" in answer
+    assert "15 000 000" not in answer
+    assert "dop-predel" in answer
 
 
 def test_voshod_does_not_name_amount(store, embedder) -> None:

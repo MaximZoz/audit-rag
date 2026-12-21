@@ -13,6 +13,7 @@ from audit_rag.cards import replace_card
 from audit_rag.chunking import TextChunk, chunk_text
 from audit_rag.embeddings import Embedder, cosine
 from audit_rag.postings import Posting
+from audit_rag.relations import Link, build_links
 from audit_rag.textutil import is_card_file
 
 
@@ -63,6 +64,9 @@ class DocumentStore(Protocol):
     def chunks_for_document(self, document_id: int, subject: str) -> list[StoredChunk]:
         ...
 
+    def list_links(self, subject: str) -> list[Link]:
+        ...
+
 
 def content_hash(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
@@ -82,6 +86,7 @@ class MemoryStore:
         self._chunks: list[StoredChunk] = []
         self._vectors: dict[int, list[float]] = {}
         self._postings: list[Posting] = []
+        self._links: dict[str, list[Link]] = {}
         self._next_doc = 1
         self._next_chunk = 1
         self._embedder_name: str | None = None
@@ -98,6 +103,15 @@ class MemoryStore:
         self._postings.extend(rows)
         return len(rows)
 
+    def list_links(self, subject: str) -> list[Link]:
+        if subject not in self._links:
+            self._links[subject] = build_links(self.documents_for(subject), subject)
+        return list(self._links[subject])
+
+    def rebuild_links(self, subject: str) -> int:
+        self._links[subject] = build_links(self.documents_for(subject), subject)
+        return len(self._links[subject])
+
     def ingest_text(
         self,
         file_name: str,
@@ -110,6 +124,7 @@ class MemoryStore:
         for doc in self._docs.values():
             if doc.file_name == file_name:
                 doc.subjects.add(subject)
+                self._links.pop(subject, None)
                 return doc.document_id
         doc_id = self._next_doc
         self._next_doc += 1
@@ -132,6 +147,7 @@ class MemoryStore:
             )
             self._chunks.append(chunk)
             self._next_chunk += 1
+        self._links.pop(subject, None)
         return doc_id
 
     def index_vectors(self, embedder: Embedder) -> None:
@@ -299,7 +315,92 @@ class PostgresStore:
                 replace_card(cur, doc_id, file_name, body)
             conn.commit()
         self._upsert_vectors(doc_id, file_name, department, pieces, chunk_ids)
+        self.rebuild_links(subject)
         return doc_id
+
+    def list_links(self, subject: str) -> list[Link]:
+        self._ensure_links()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT count(*) FROM document_links WHERE subject = %s",
+                    (subject,),
+                )
+                count = int(cur.fetchone()[0])
+        if count == 0 and self.documents_for(subject):
+            self.rebuild_links(subject)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT subject, relation, from_kind, from_id, to_kind, to_id, source_file, evidence
+                    FROM document_links
+                    WHERE subject = %s
+                    ORDER BY relation, from_id, to_id
+                    """,
+                    (subject,),
+                )
+                return [
+                    Link(
+                        subject=row[0],
+                        relation=row[1],
+                        from_kind=row[2],
+                        from_id=row[3],
+                        to_kind=row[4],
+                        to_id=row[5],
+                        source_file=row[6],
+                        evidence=row[7],
+                    )
+                    for row in cur.fetchall()
+                ]
+
+    def rebuild_links(self, subject: str) -> int:
+        self._ensure_links()
+        links = build_links(self.documents_for(subject), subject)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM document_links WHERE subject = %s", (subject,))
+                for link in links:
+                    cur.execute(
+                        """
+                        INSERT INTO document_links (
+                            subject, relation, from_kind, from_id, to_kind, to_id, source_file, evidence
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            link.subject,
+                            link.relation,
+                            link.from_kind,
+                            link.from_id,
+                            link.to_kind,
+                            link.to_id,
+                            link.source_file,
+                            link.evidence,
+                        ),
+                    )
+            conn.commit()
+        return len(links)
+
+    def _ensure_links(self) -> None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS document_links (
+                        id bigserial PRIMARY KEY,
+                        subject text NOT NULL,
+                        relation text NOT NULL,
+                        from_kind text NOT NULL,
+                        from_id text NOT NULL,
+                        to_kind text NOT NULL,
+                        to_id text NOT NULL,
+                        source_file text NOT NULL,
+                        evidence text NOT NULL
+                    )
+                    """
+                )
+            conn.commit()
 
     def list_postings(self, subject: str) -> list[Posting]:
         self._ensure_postings()

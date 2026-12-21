@@ -87,7 +87,13 @@ def process_document(
                 (content_hash(body), body, extracted.mode, quality, document_id),
             )
             replace_card(cur, document_id, row["file_name"] or "", body)
+            cur.execute(
+                "SELECT subject FROM document_access WHERE document_id = %s",
+                (document_id,),
+            )
+            subjects = [item["subject"] for item in cur.fetchall()]
         conn.commit()
+    _rebuild_links(dsn, subjects)
     _upsert_vectors(
         qdrant_url or os.environ.get("QDRANT_URL", "").strip() or None,
         embedder,
@@ -103,6 +109,17 @@ def process_document(
         "extraction_mode": extracted.mode,
         "parse_quality": quality,
     }
+
+
+def _rebuild_links(dsn: str, subjects: list[str]) -> None:
+    if not subjects:
+        return
+    from audit_rag.embeddings import build_embedder
+    from audit_rag.store import PostgresStore
+
+    store = PostgresStore(dsn, build_embedder())
+    for subject in subjects:
+        store.rebuild_links(subject)
 
 
 def _ensure_source_columns(cur) -> None:
