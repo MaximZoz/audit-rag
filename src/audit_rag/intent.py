@@ -20,13 +20,26 @@ class QuestionIntent:
     invoice_number: str | None
 
 
+def _is_posting_question(lowered: str) -> bool:
+    if any(
+        marker in lowered
+        for marker in ("это проводка", "не проводка", "не являются провод")
+    ):
+        return False
+    return any(
+        stem in lowered for stem in ("проводк", "проводок", "проводку", "учёт", "учет")
+    )
+
+
 def parse_intent(question: str) -> QuestionIntent:
     lowered = question.lower()
     counterparty = counterparty_from_question(question)
     contract_number = contract_number_from_question(question)
     invoice_number = invoice_number_from_question(question)
     kind = "other"
-    if ("какие счет" in lowered or "какие счёт" in lowered) and "выше" in lowered and "предел" in lowered:
+    if _is_posting_question(lowered):
+        kind = "posting"
+    elif ("какие счет" in lowered or "какие счёт" in lowered) and "выше" in lowered and "предел" in lowered:
         kind = "invoice_summary"
     elif "перечисли" in lowered and "договор" in lowered:
         kind = "summary"

@@ -12,6 +12,7 @@ import re
 from audit_rag.cards import replace_card
 from audit_rag.chunking import TextChunk, chunk_text
 from audit_rag.embeddings import Embedder, cosine
+from audit_rag.postings import Posting
 from audit_rag.textutil import is_card_file
 
 
@@ -80,9 +81,22 @@ class MemoryStore:
         self._docs: dict[int, StoredDocument] = {}
         self._chunks: list[StoredChunk] = []
         self._vectors: dict[int, list[float]] = {}
+        self._postings: list[Posting] = []
         self._next_doc = 1
         self._next_chunk = 1
         self._embedder_name: str | None = None
+
+    def list_postings(self, subject: str) -> list[Posting]:
+        return [row for row in self._postings if row.subject == subject]
+
+    def replace_postings(self, subject: str, source_name: str, rows: list[Posting]) -> int:
+        self._postings = [
+            row
+            for row in self._postings
+            if not (row.subject == subject and row.source_name == source_name)
+        ]
+        self._postings.extend(rows)
+        return len(rows)
 
     def ingest_text(
         self,
@@ -286,6 +300,86 @@ class PostgresStore:
             conn.commit()
         self._upsert_vectors(doc_id, file_name, department, pieces, chunk_ids)
         return doc_id
+
+    def list_postings(self, subject: str) -> list[Posting]:
+        self._ensure_postings()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT subject, COALESCE(posted_on, ''), COALESCE(counterparty, ''),
+                           COALESCE(contract_number, ''), amount, currency,
+                           COALESCE(note, ''), source_name
+                    FROM postings
+                    WHERE subject = %s
+                    ORDER BY id
+                    """,
+                    (subject,),
+                )
+                return [
+                    Posting(
+                        subject=row[0],
+                        posted_on=row[1],
+                        counterparty=row[2],
+                        contract_number=row[3],
+                        amount=int(row[4]),
+                        currency=row[5],
+                        note=row[6],
+                        source_name=row[7],
+                    )
+                    for row in cur.fetchall()
+                ]
+
+    def replace_postings(self, subject: str, source_name: str, rows: list[Posting]) -> int:
+        self._ensure_postings()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM postings WHERE subject = %s AND source_name = %s",
+                    (subject, source_name),
+                )
+                for row in rows:
+                    cur.execute(
+                        """
+                        INSERT INTO postings (
+                            subject, posted_on, counterparty, contract_number,
+                            amount, currency, note, source_name
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            subject,
+                            row.posted_on,
+                            row.counterparty,
+                            row.contract_number,
+                            row.amount,
+                            row.currency,
+                            row.note,
+                            source_name,
+                        ),
+                    )
+            conn.commit()
+        return len(rows)
+
+    def _ensure_postings(self) -> None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS postings (
+                        id bigserial PRIMARY KEY,
+                        subject text NOT NULL,
+                        posted_on text,
+                        counterparty text,
+                        contract_number text,
+                        amount bigint NOT NULL,
+                        currency text NOT NULL DEFAULT 'руб.',
+                        note text,
+                        source_name text NOT NULL
+                    )
+                    """
+                )
+            conn.commit()
 
     def _upsert_vectors(
         self,
